@@ -25,6 +25,7 @@ files themselves (see [Validation](#validation)).
 | `endf.py` | minimal ENDF-6 reader (MF1/451, MF3, MF6 laws 0–7) |
 | `g4read.py` | reader for G4ParticleHP files that follows the Geant4 C++ token by token (used by `--verify`) |
 | `validate.py` | physics checks: ENDF file vs. written files, and new vs. reference G4TENDL files |
+| `survey_spectra.py` | finds unphysical (placeholder) neutron spectra in a directory of ENDF-6 files |
 
 ## Requirements
 
@@ -152,6 +153,10 @@ python3 validate.py ref NEW/Alpha/Inelastic/F02/13_27_Aluminum.z \
 
 # List the records and products of one file
 python3 g4read.py ~/G4TENDL1.4-custom/Alpha/Inelastic/F02/4_9_Berylium.z
+
+# Check a library for placeholder neutron spectra before converting it
+# (optionally only the isotopes present in G4TENDL1.4)
+python3 survey_spectra.py --only-in /path/to/G4TENDL1.4/Alpha /path/to/TENDL-a
 ```
 
 ## Modes
@@ -180,8 +185,10 @@ All reactions are merged into one MT 5-like channel (F02):
 * σ = MT 3, and yield = Σσ·y / σ;
 * energy–angle tables that are σ·y-weighted mixtures of the individual reactions.
 
-This reproduces how the TENDL-2019 part of G4TENDL1.4 was made. Reactions that
-cannot be merged (not LAW 1) stay in their own channels.
+This reproduces the structure of the TENDL-2019 part of G4TENDL1.4. It does not
+reproduce the placeholder spectra that G4TENDL1.4 replaced (see
+[caveat 4](#caveats)). Reactions that cannot be merged (not LAW 1) stay in their own
+channels.
 
 **Prefer split mode.** Geant4 11.4 rounds product multiplicities to the nearest
 integer (see [Caveats](#caveats)). In a merged channel many products have mean yields
@@ -213,8 +220,8 @@ out right.
   * all 109 products are present;
   * residual-nucleus yields agree to 1e-10 and all yields to about 1e-3.
 
-  The remaining mean-energy differences of light particles come from differences in
-  the TENDL-2019 source file.
+  The remaining differences are in the mean energies of light particles. They occur
+  where G4TENDL1.4 replaced unphysical TENDL-2019 spectra (see caveat 4).
 * **p + ⁷Li (ENDF/B-VIII.0), split mode with `--no-level-gammas`, against G4TENDL1.4:**
   * F01 is identical apart from 10 tokens that differ in the last digit;
   * F24 and F27 are identical apart from one extra leading cross-section point;
@@ -251,15 +258,39 @@ out right.
    caveat 2 avoids most of these. `G4ParticleHPIsotropic` gives LAW 0 residual nuclei
    an isotropic E + Q kinetic energy. That is not a physical recoil, but the energy
    is deposited locally.
-4. **Evaluation quality for (α,n) on ⁹Be (AmBe sources):**
-   * **TENDL-2019 α** (as tested): the MT 4 neutron spectra near threshold are
-     placeholders or far too soft, up to 12 MeV for ⁹Be. Do not use them.
-   * **TENDL-2023 α**: neutron spectra are reasonable and agree with G4TENDL1.4, but
-     there is almost no γ production at 3–6 MeV, so the 4.44 MeV ¹²C line is missing.
-   * **JENDL-5 α**: has discrete ¹²C levels (MT 50–52, LAW 2) plus a continuum. With
+4. **Placeholder neutron spectra in TENDL-2019 α, and how G4TENDL1.4 differs.**
+   Many TENDL-2019 α files (official release, Revision 1, December 2019) contain MF6
+   neutron tables that are only a flat 0–1.35 keV placeholder. These appear at some
+   incident energies, typically from threshold up to the next real table. The
+   neutrons then come out with about 1 keV, which the reaction kinematics do not
+   allow. Most spectra in the library are fine, but `survey_spectra.py` finds:
+
+   | Library (α, isotopes of G4TENDL1.4) | Evaluations with > 10 % of the neutron production from placeholder spectra at some energy in 1–20 MeV |
+   |---|---|
+   | TENDL-2019 | 215 of 557; worst are light targets, e.g. ¹⁶O, ⁹Be (1–13.5 MeV), ⁷Li, ¹²C, ¹³C, ²⁰Ne, ¹⁵N, ¹¹B, ¹⁰B |
+   | TENDL-2023 | 19 of 557, in narrow windows that carry a negligible share of the 1–20 MeV neutron production |
+   | JENDL-5 | 0 of 18 |
+
+   **G4TENDL1.4 is not a plain translation of TENDL-2019.** Its cross sections, yields
+   and residual-nucleus data are identical to TENDL-2019, but at the energies where
+   TENDL-2019 has placeholders it has physical light-particle spectra. For example, at
+   E_α = 3 MeV on ⁹Be the mean neutron energy is 3.39 MeV in G4TENDL1.4 and 0.008 MeV
+   in TENDL-2019. The same holds for ⁷Li, ¹³C, ¹⁶O, ²⁷Al, ²⁸Si and ⁵⁸Ni, which were
+   checked. The G4TENDL1.4 documentation does not mention or describe this
+   correction. `endf2g4` copies the ENDF data as they are, so **converting TENDL-2019
+   α files gives the placeholder spectra.** Use TENDL-2023 or JENDL-5 instead, or
+   keep G4TENDL1.4 for those isotopes.
+5. **Evaluation choice for (α,n) on ⁹Be (AmBe sources):**
+   * **G4TENDL1.4** (default in Geant4): sensible neutron spectra, but practically
+     no γ production below E_α ≈ 15 MeV, so no 4.44 MeV ¹²C line.
+   * **TENDL-2019 α**: placeholder neutron spectra up to 13.5 MeV (caveat 4). Do not use.
+   * **TENDL-2023 α**: reasonable neutron spectra, similar to but not identical with
+     G4TENDL1.4. Cross sections differ by up to 3 %. Almost no γ production at
+     3–6 MeV, so the 4.44 MeV line is missing.
+   * **JENDL-5 α**: discrete ¹²C levels (MT 50–52, LAW 2) plus a continuum. With
      the added 4.439 MeV line it gives both the neutron spectrum and the correlated
      4.44 MeV photon. **Recommended for AmBe.**
-5. The PHP physics constructors use ParticleHP for charged particles only up to
+6. The PHP physics constructors use ParticleHP for charged particles only up to
    200 MeV (`maxPHP` in `G4IonPhysicsPHP`), with Binary Cascade above. Data above
    200 MeV are written but not used.
 
