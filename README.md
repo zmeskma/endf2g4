@@ -262,3 +262,8 @@ out right.
 5. The PHP physics constructors use ParticleHP for charged particles only up to
    200 MeV (`maxPHP` in `G4IonPhysicsPHP`), with Binary Cascade above. Data above
    200 MeV are written but not used.
+
+## License
+
+The code is released under the [MIT License](LICENSE). Nuclear data files (ENDF
+evaluations, G4TENDL) are not part of this repository and keep their own licences.
