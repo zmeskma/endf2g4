@@ -16,12 +16,13 @@ Two ways of building the final-state (Fxx) files are offered:
       channel (e.g. MT 102) are merged ("lumped") into F02 together with MT 5.
       This is how G4TENDL1.4 stores its ENDF/B-VIII.0 and JENDL/DEU-2020 files,
       and it is the only way to use evaluations with discrete levels (LAW 2).
+      The TENDL-2019 part of G4TENDL1.4 is the MT 5 of the TENDL-2019 "s0"
+      files (lib/endfs0/*-s0.tendl) transcribed this way.
 
   --mode lump
       All reactions are merged into a single MT=5-like channel (F02) with one
-      LAW 1 product per (ZAP, LIP) - exactly the way the TENDL-2019 part of
-      G4TENDL1.4 was produced.  Reactions that cannot be merged (LAW != 1)
-      fall back to their own channel.
+      LAW 1 product per (ZAP, LIP), sigma = sum of the merged MTs.  Reactions
+      that cannot be merged (LAW != 1) fall back to their own channel.
 
 See README.md for the details, the conventions and the caveats.
 """
@@ -677,16 +678,15 @@ class Converter:
 
     def write_lumped(self, mts, all_reactions):
         ev = self.ev
+        # The yields are normalised to this cross section, so it must be the sum of
+        # the lumped MTs. (MT3 can be inconsistent with the partials, e.g. MT3 = 0
+        # below the Coulomb barrier while a partial carries 1e-15 b of noise; using
+        # it would give absurd yields.)
+        sig = sum_tabs([ev.xs[m] for m in mts])
+        msg = f"  F02 lumped channel: sigma = sum of MTs {mts}"
         if all_reactions and 3 in ev.xs:
-            sig = tab_points(ev.xs[3])
-            sigsum = sum_tabs([ev.xs[m] for m in mts])
-            dev = max((abs(ev.xs[3](x) - y) / ev.xs[3](x) for x, y in sigsum
-                       if ev.xs[3](x) > 1e-6), default=0.0)
-            self.log.info(f"  F02 lumped channel: sigma = MT3 (max deviation from sum of "
-                          f"partials {dev:.2e})")
-        else:
-            sig = sum_tabs([ev.xs[m] for m in mts])
-            self.log.info(f"  F02 lumped channel: sigma = sum of MTs {mts}")
+            msg += f" ({self.mt3_deviation(sig)})"
+        self.log.info(msg)
         sig = g4_xs_points(sig)
         products = self.lump(mts, sig)
         lct = ev.mf6[mts[0]].lct
@@ -813,16 +813,22 @@ class Converter:
                 vals.append(ground_q - self.ev.xs[mt].c1)
         return min(vals) if vals else None
 
+    def mt3_deviation(self, pts):
+        """Largest relative deviation of MT3 from the points pts (where MT3 > 1 ub)."""
+        t3 = self.ev.xs[3]
+        dev = max((abs(t3(x) - y) / t3(x) for x, y in pts if t3(x) > 1e-6), default=0.0)
+        return f"MT3 deviates by up to {dev:.1e} where MT3 > 1 ub"
+
     def write_total(self, reactions):
+        # Always the sum of the written channels, so that the total cross section and
+        # Geant4's channel selection are consistent. MT3 is only used as a check.
         ev = self.ev
+        parts = [endf.Tab1([x for x, _ in p], [y for _, y in p], [len(p)], [2])
+                 for p in self.channel_xs.values()]
+        pts = sum_tabs(parts)
+        src = "sum of the written channels"
         if 3 in ev.xs and not self.dropped_mts and set(reactions) <= self.written_mts:
-            pts = tab_points(ev.xs[3])
-            src = "MT3"
-        else:
-            parts = [endf.Tab1([x for x, _ in p], [y for _, y in p], [len(p)], [2])
-                     for p in self.channel_xs.values()]
-            pts = sum_tabs(parts)
-            src = "sum of the written channels"
+            src += f"; {self.mt3_deviation(pts)}"
         pts = g4_xs_points(pts)
         w = Writer()
         w.line(0)
@@ -873,8 +879,8 @@ def main(argv=None):
     ap.add_argument("-o", "--out", required=True,
                     help="output root (the directory that contains Proton/, Alpha/, ...)")
     ap.add_argument("--mode", choices=("split", "lump"), default="split",
-                    help="split: one Geant4 channel per MT (default); lump: G4TENDL1.4 "
-                         "style, everything merged into F02")
+                    help="split: one Geant4 channel per MT (default); lump: everything "
+                         "merged into one channel F02")
     ap.add_argument("--no-level-gammas", action="store_true",
                     help="do not add level de-excitation photons to discrete-level MTs "
                          "that have no photon product")
