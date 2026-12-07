@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.log
+# converted output and input data are not part of the repository
+*.z
+*.endf
+*.tendl
+*.dat
+*.gz
